@@ -1,0 +1,284 @@
+/**
+ * CRM NotarBot para el móvil: abre el CRM de siempre (notarbotddbb.vercel.app) y, cuando en él se pulsa
+ * «Llamar», la llamada sale por el SDK nativo de Twilio con el número del CRM. Así aguanta con la pantalla
+ * bloqueada o en otra app (CallKit en iPhone, notificación de llamada en Android), que es lo que el navegador
+ * del móvil no hace.
+ *
+ * La llamada es la misma que la del navegador del ordenador: la TwiML app del CRM marca, graba y, al colgar,
+ * deja el resumen en la ficha. Aquí solo se habla.
+ *
+ * Mensajes con la web (src/components/telefono/telefono-provider.tsx del CRM):
+ *   web → app   window.ReactNativeWebView.postMessage(JSON)  {tipo: hola | llamar | colgar | mudo | digitos | altavoz}
+ *   app → web   evento «crm-app» en window                    {tipo: 'estado', estado, numero, nombre, …, error?}
+ * La web reconoce la app por «NotarBotCRM/1» en el agente de usuario.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, BackHandler, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
+import { AudioDevice, Call, Voice } from '@twilio/voice-react-native-sdk';
+import { requestRecordingPermissionsAsync } from 'expo-audio';
+
+const CRM = 'https://notarbotddbb.vercel.app';
+const HOST_CRM = new URL(CRM).host;
+/** Versión del protocolo con la web: si cambia lo que se manda, sube y la web puede distinguir. */
+const AGENTE = 'NotarBotCRM/1';
+
+type EstadoLlamada = 'libre' | 'llamando' | 'en_curso';
+interface Info {
+  estado: EstadoLlamada;
+  numero: string | null;
+  nombre: string | null;
+  notarioId: string | null;
+  /** Cuándo contestaron (ms), para el reloj de la web. */
+  inicio: number | null;
+  mudo: boolean;
+  altavoz: boolean;
+}
+const LIBRE: Info = { estado: 'libre', numero: null, nombre: null, notarioId: null, inicio: null, mudo: false, altavoz: false };
+
+type Mensaje =
+  | { tipo: 'hola' }
+  | { tipo: 'llamar'; token: string; numero: string; nombre?: string | null; notarioId?: string | null }
+  | { tipo: 'colgar' }
+  | { tipo: 'mudo'; valor: boolean }
+  | { tipo: 'digitos'; valor: string }
+  | { tipo: 'altavoz'; valor: boolean };
+
+const voice = new Voice();
+
+/** Del CRM (o de Supabase, por si el acceso redirige): se queda dentro. Lo demás, fuera (WhatsApp, correo, teléfono…). */
+function esDelCrm(url: string): boolean {
+  if (url.startsWith('about:') || url.startsWith('blob:') || url.startsWith('data:')) return true;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && (u.host === HOST_CRM || u.host.endsWith('.supabase.co'));
+  } catch {
+    return false;
+  }
+}
+
+function mensajeDeError(e: unknown): string {
+  return e instanceof Error && e.message ? e.message : 'error desconocido';
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Pantalla />
+    </SafeAreaProvider>
+  );
+}
+
+function Pantalla() {
+  const web = useRef<WebView>(null);
+  const llamada = useRef<Call | null>(null);
+  const info = useRef<Info>(LIBRE);
+  const atras = useRef(false);
+  const [clave, setClave] = useState(0);
+
+  const avisarWeb = useCallback((extra?: { error?: string }) => {
+    const detalle = JSON.stringify({ tipo: 'estado', ...info.current, ...extra });
+    web.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent('crm-app',{detail:${detalle}}));true;`);
+  }, []);
+
+  const publicar = useCallback(
+    (cambios: Partial<Info>, extra?: { error?: string }) => {
+      info.current = { ...info.current, ...cambios };
+      avisarWeb(extra);
+    },
+    [avisarWeb],
+  );
+
+  const terminar = useCallback(
+    (error?: string) => {
+      llamada.current = null;
+      publicar(LIBRE, error ? { error } : undefined);
+    },
+    [publicar],
+  );
+
+  const llamar = useCallback(
+    async (m: Extract<Mensaje, { tipo: 'llamar' }>) => {
+      if (llamada.current || info.current.estado !== 'libre') {
+        avisarWeb({ error: 'Ya hay una llamada en curso.' });
+        return;
+      }
+      const nombre = m.nombre?.trim() || null;
+      publicar({ ...LIBRE, estado: 'llamando', numero: m.numero, nombre, notarioId: m.notarioId ?? null });
+      const permiso = await requestRecordingPermissionsAsync().catch(() => null);
+      if (!permiso?.granted) {
+        terminar('Da permiso al micrófono (Ajustes › CRM NotarBot) para poder llamar.');
+        return;
+      }
+      try {
+        const c = await voice.connect(m.token, {
+          // Los mismos parámetros que manda el navegador; «via» solo dice que la llamada salió de la app.
+          params: { To: m.numero, notarioId: m.notarioId ?? '', via: 'app' },
+          contactHandle: nombre ?? m.numero,
+          notificationDisplayName: nombre ?? m.numero,
+        });
+        llamada.current = c;
+        c.on(Call.Event.Connected, () => publicar({ estado: 'en_curso', inicio: Date.now() }));
+        c.on(Call.Event.ConnectFailure, (e) => terminar(`No se ha podido llamar: ${e.message}`));
+        c.on(Call.Event.Disconnected, (e) => terminar(e ? `La llamada se ha cortado: ${e.message}` : undefined));
+      } catch (e) {
+        terminar(`No se ha podido llamar: ${mensajeDeError(e)}`);
+      }
+    },
+    [avisarWeb, publicar, terminar],
+  );
+
+  const altavoz = useCallback(
+    async (valor: boolean) => {
+      try {
+        const { audioDevices } = await voice.getAudioDevices();
+        const tipo = valor ? AudioDevice.Type.Speaker : AudioDevice.Type.Earpiece;
+        const destino = audioDevices.find((d) => d.type === tipo);
+        if (destino) await destino.select();
+        publicar({ altavoz: valor && !!destino });
+      } catch (e) {
+        avisarWeb({ error: `No se ha podido cambiar el altavoz: ${mensajeDeError(e)}` });
+      }
+    },
+    [avisarWeb, publicar],
+  );
+
+  const alMensaje = useCallback(
+    (ev: WebViewMessageEvent) => {
+      // Solo hace caso a la página del CRM.
+      if (!esDelCrm(ev.nativeEvent.url) || ev.nativeEvent.url.startsWith('about:')) return;
+      let m: Mensaje;
+      try {
+        m = JSON.parse(ev.nativeEvent.data) as Mensaje;
+      } catch {
+        return;
+      }
+      const c = llamada.current;
+      switch (m?.tipo) {
+        case 'hola':
+          avisarWeb();
+          break;
+        case 'llamar':
+          if (typeof m.token === 'string' && typeof m.numero === 'string' && /^\+\d{6,15}$/.test(m.numero)) void llamar(m);
+          break;
+        case 'colgar':
+          if (c) c.disconnect().catch(() => terminar());
+          else terminar();
+          break;
+        case 'mudo':
+          if (c)
+            c.mute(!!m.valor)
+              .then(() => publicar({ mudo: !!m.valor }))
+              .catch(() => avisarWeb());
+          break;
+        case 'digitos':
+          if (c && typeof m.valor === 'string' && /^[0-9*#]{1,32}$/.test(m.valor)) c.sendDigits(m.valor).catch(() => {});
+          break;
+        case 'altavoz':
+          if (c) void altavoz(!!m.valor);
+          break;
+      }
+    },
+    [altavoz, avisarWeb, llamar, publicar, terminar],
+  );
+
+  // Al volver a la app (o tras colgar desde la pantalla bloqueada) la web vuelve a saber cómo está la llamada.
+  useEffect(() => {
+    const s = AppState.addEventListener('change', (a) => {
+      if (a === 'active') avisarWeb();
+    });
+    return () => s.remove();
+  }, [avisarWeb]);
+
+  useEffect(() => {
+    const h = (_lista: AudioDevice[], elegido?: AudioDevice) => {
+      if (llamada.current) publicar({ altavoz: elegido?.type === AudioDevice.Type.Speaker });
+    };
+    voice.on(Voice.Event.AudioDevicesUpdated, h);
+    return () => {
+      voice.off(Voice.Event.AudioDevicesUpdated, h);
+    };
+  }, [publicar]);
+
+  // Android: el botón «atrás» vuelve en el CRM antes de salir de la app.
+  useEffect(() => {
+    const s = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!atras.current) return false;
+      web.current?.goBack();
+      return true;
+    });
+    return () => s.remove();
+  }, []);
+
+  const abrirFuera = useCallback((url: string) => {
+    Linking.openURL(url).catch(() => {});
+  }, []);
+
+  const alNavegar = useCallback(
+    (req: ShouldStartLoadRequest) => {
+      if (req.isTopFrame === false) return true;
+      if (esDelCrm(req.url)) return true;
+      abrirFuera(req.url);
+      return false;
+    },
+    [abrirFuera],
+  );
+
+  return (
+    <SafeAreaView style={estilos.fondo} edges={['top', 'bottom', 'left', 'right']}>
+      <StatusBar style="light" />
+      <WebView
+        key={clave}
+        ref={web}
+        source={{ uri: CRM }}
+        style={estilos.fondo}
+        applicationNameForUserAgent={AGENTE}
+        onMessage={alMensaje}
+        onShouldStartLoadWithRequest={alNavegar}
+        onOpenWindow={(e) => {
+          const url = e.nativeEvent.targetUrl;
+          // Un enlace del CRM que abre pestaña (p. ej. la grabación) se abre aquí, que es donde está la sesión.
+          if (esDelCrm(url)) web.current?.injectJavaScript(`window.location.href=${JSON.stringify(url)};true;`);
+          else abrirFuera(url);
+        }}
+        onNavigationStateChange={(n) => {
+          atras.current = n.canGoBack;
+        }}
+        onLoadEnd={() => avisarWeb()}
+        onContentProcessDidTerminate={() => web.current?.reload()}
+        onRenderProcessGone={() => setClave((k) => k + 1)}
+        sharedCookiesEnabled
+        allowsBackForwardNavigationGestures
+        pullToRefreshEnabled
+        allowsInlineMediaPlayback
+        setSupportMultipleWindows
+        textZoom={100}
+        startInLoadingState
+        renderLoading={() => (
+          <View style={estilos.centro}>
+            <ActivityIndicator color="#d4a64a" size="large" />
+          </View>
+        )}
+        renderError={() => (
+          <View style={estilos.centro}>
+            <Text style={estilos.texto}>No hay conexión con el CRM.</Text>
+            <Pressable style={estilos.boton} onPress={() => setClave((k) => k + 1)}>
+              <Text style={estilos.textoBoton}>Volver a intentarlo</Text>
+            </Pressable>
+          </View>
+        )}
+      />
+    </SafeAreaView>
+  );
+}
+
+const estilos = StyleSheet.create({
+  fondo: { flex: 1, backgroundColor: '#000' },
+  centro: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000', gap: 16 },
+  texto: { color: '#e5e5e5', fontSize: 16 },
+  boton: { backgroundColor: '#d4a64a', borderRadius: 10, paddingHorizontal: 18, paddingVertical: 10 },
+  textoBoton: { color: '#000', fontWeight: '600', fontSize: 15 },
+});

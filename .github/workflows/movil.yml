@@ -1,0 +1,227 @@
+name: App del CRM (iPhone y Android)
+
+# La app (Expo 58 + SDK nativo de Twilio) abre el CRM de producción y llama con el número del CRM. Compila en
+# GitHub porque el Mac no tiene Xcode ni Java (el repositorio es público: no gasta minutos; no lleva claves).
+#
+# - En cada cambio (PR o main): tipos, Android en un emulador e iPhone en un simulador, con capturas.
+# - A mano (gh workflow run movil.yml -R notarbot-com/crm-movil) o con una etiqueta vX.Y.Z, además:
+#     · Android: APK firmado con la clave de la app, publicado en la Release fija «android»
+#       (https://github.com/notarbot-com/crm-movil/releases/download/android/CRM-NotarBot.apk).
+#     · iPhone: firma con la cuenta de Apple de LEXNOVA y sube a TestFlight (grupo interno, sin revisión de Apple).
+#       La ficha «CRM NotarBot» (com.notarbot.crm) tiene que existir en App Store Connect (la API no deja crearla).
+#       Si no existía, cuando exista basta con repetir el trabajo «testflight» de esa ejecución.
+#
+# Secretos (los sube Claude leyendo los ficheros, sin imprimirlos; detalle en README.md):
+#   ASC_LEXNOVA_KEY_ID, ASC_LEXNOVA_ISSUER_ID, ASC_LEXNOVA_KEY_P8   clave de API de App Store Connect de Lexnova
+#   IOS_LEXNOVA_CERT_KEY        clave del certificado de distribución de Lexnova (el de NoveLista y Postfirma)
+#   variable IOS_LEXNOVA_TEAM_ID  Team ID de Lexnova (comprueba que los perfiles son de Lexnova)
+#   ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD   la clave de la app de Android (PKCS12, alias «crm»)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publicar:
+        description: 'Firmar y publicar: APK en la Release «android» e iPhone a TestFlight'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: movil-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ID_APP: com.notarbot.crm
+  BUILD_NUMBER: ${{ github.run_number }}
+  PUBLICAR: ${{ (github.event_name == 'workflow_dispatch' && inputs.publicar) || startsWith(github.ref, 'refs/tags/v') }}
+
+jobs:
+  comprobar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Tipos
+        run: npx tsc --noEmit
+      - name: Configuración de Expo (los plugins cargan)
+        run: npx expo config --type prebuild > /dev/null
+
+  android:
+    needs: comprobar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - name: Proyecto de Android (Expo prebuild)
+        run: npx expo prebuild --platform android --clean --no-install
+
+      # Solo los móviles de hoy (arm64) y el emulador (x86_64): la mitad de tiempo de compilación.
+      - name: Compilar (release; firma provisional de depuración)
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64
+
+      - name: Activar KVM para el emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Abrir en el emulador
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash scripts/probar-android.sh android/app/build/outputs/apk/release/app-release.apk capturas
+
+      - name: Firmar el APK
+        if: env.PUBLICAR == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE_B64" ] || { echo "::error::Falta el secreto ANDROID_KEYSTORE_B64 (README.md)."; exit 1; }
+          KS="$RUNNER_TEMP/crm.p12"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          mkdir -p salida
+          "$BT/apksigner" sign --ks "$KS" --ks-type PKCS12 --ks-key-alias crm --ks-pass env:KS_PASS --key-pass env:KS_PASS \
+            --out salida/CRM-NotarBot.apk android/app/build/outputs/apk/release/app-release.apk
+          rm -f "$KS"
+          "$BT/apksigner" verify --print-certs salida/CRM-NotarBot.apk | grep -i -E "sha-256|DN"
+
+      - name: Publicar el APK (Release fija «android»)
+        if: env.PUBLICAR == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view android >/dev/null 2>&1 || gh release create android \
+            --title "CRM NotarBot para Android" \
+            --notes "La app del CRM para Android: se descarga de aquí y se instala en el móvil. Abre el CRM de siempre y llama con el número del CRM."
+          gh release upload android salida/CRM-NotarBot.apk --clobber
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: capturas-android, path: capturas/, retention-days: 14 }
+
+  ios-simulador:
+    needs: comprobar
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Xcode (el estable más nuevo del runner)
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i -E 'beta|release_candidate' | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+      - run: npm ci
+      - name: Proyecto de iOS (Expo prebuild + CocoaPods)
+        run: npx expo prebuild --platform ios --clean
+      - name: Compilar para el simulador
+        run: |
+          WS=$(ls -d ios/*.xcworkspace | head -1); SCHEME=$(basename "$WS" .xcworkspace)
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
+            CODE_SIGNING_ALLOWED=NO build > simulador.log 2>&1 && r=0 || r=$?
+          grep -E "error:|\*\* BUILD" simulador.log | tail -60 || true
+          exit $r
+      - name: Abrir en un iPhone simulado
+        run: bash scripts/probar-ios.sh "$(ls -d build/sim/Build/Products/Release-iphonesimulator/*.app | head -1)" capturas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-iphone
+          path: |
+            capturas/
+            simulador.log
+          retention-days: 14
+
+  ios:
+    needs: comprobar
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publicar) || startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Xcode (el estable más nuevo del runner)
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i -E 'beta|release_candidate' | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+      - run: npm ci
+      - name: Proyecto de iOS (Expo prebuild + CocoaPods)
+        run: npx expo prebuild --platform ios --clean
+      - name: Herramientas de firma (sin claves)
+        run: pip3 install --quiet --break-system-packages codemagic-cli-tools || pip3 install --quiet codemagic-cli-tools
+      - name: Firma (certificado y perfil por la API de Apple, cuenta de Lexnova)
+        env:
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.ASC_LEXNOVA_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.ASC_LEXNOVA_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.ASC_LEXNOVA_KEY_P8 }}
+          CERTIFICATE_PRIVATE_KEY: ${{ secrets.IOS_LEXNOVA_CERT_KEY }}
+          EQUIPO: ${{ vars.IOS_LEXNOVA_TEAM_ID }}
+        run: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$ID_APP" --type IOS_APP_STORE --create
+          n=0
+          for f in "$HOME/Library/MobileDevice/Provisioning Profiles/"*.mobileprovision "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/"*.mobileprovision; do
+            [ -f "$f" ] || continue
+            security cms -D -i "$f" > /tmp/perfil.plist
+            equipo=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' /tmp/perfil.plist)
+            echo "Perfil «$(/usr/libexec/PlistBuddy -c 'Print :Name' /tmp/perfil.plist)»: equipo $equipo"
+            [ "$equipo" = "$EQUIPO" ] || { echo "::error::El perfil es del equipo $equipo, no del de Lexnova ($EQUIPO)."; exit 1; }
+            n=$((n + 1))
+          done
+          [ "$n" -gt 0 ] || { echo "::error::No se ha descargado ningún perfil de distribución."; exit 1; }
+          keychain add-certificates
+          xcode-project use-profiles --project "$(ls -d ios/*.xcodeproj | head -1)"
+      - name: Compilar el .ipa
+        run: |
+          WS=$(ls -d ios/*.xcworkspace | head -1); SCHEME=$(basename "$WS" .xcworkspace)
+          xcode-project build-ipa --workspace "$WS" --scheme "$SCHEME"
+      - uses: actions/upload-artifact@v4
+        with: { name: ipa, path: build/ios/ipa/*.ipa, retention-days: 14 }
+      - name: Restaurar el llavero
+        if: always()
+        run: keychain use-login || true
+
+  # Aparte, para poder repetir solo la subida (p. ej. si aún no existía la ficha en App Store Connect).
+  # Espera al simulador: una app que se cierra al abrir no se sube.
+  testflight:
+    needs: [ios, ios-simulador]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ipa, path: ipa }
+      - name: Herramientas (sin claves)
+        run: pip3 install --quiet --break-system-packages codemagic-cli-tools || pip3 install --quiet codemagic-cli-tools
+      - name: Subir a TestFlight
+        env:
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.ASC_LEXNOVA_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.ASC_LEXNOVA_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.ASC_LEXNOVA_KEY_P8 }}
+        run: app-store-connect publish --path "$(ls ipa/*.ipa | head -1)"

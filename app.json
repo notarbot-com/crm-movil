@@ -1,0 +1,55 @@
+{
+  "expo": {
+    "name": "CRM NotarBot",
+    "slug": "crm-movil",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./recursos/icono.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#000000",
+    "ios": {
+      "bundleIdentifier": "com.notarbot.crm",
+      "buildNumber": "1",
+      "supportsTablet": false,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "entitlements": {
+        "aps-environment": "production"
+      }
+    },
+    "android": {
+      "package": "com.notarbot.crm",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./recursos/icono-android.png",
+        "backgroundColor": "#000000"
+      }
+    },
+    "plugins": [
+      [
+        "@twilio/voice-react-native-sdk",
+        {
+          "apsEnvironment": "production",
+          "microphoneUsageDescription": "El CRM usa el micrófono para hablar con los clientes en las llamadas.",
+          "launcherWindowFlags": false,
+          "launcherPermissionPrompt": true
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "El CRM usa el micrófono para hablar con los clientes en las llamadas."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./recursos/arranque.png",
+          "imageWidth": 160,
+          "backgroundColor": "#000000"
+        }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+node_modules/
+.expo/
+ios/
+android/
+build/
+*.apk
+*.aab
+*.ipa
+*.jks
+*.p12
+*.p8
+*.keystore
+.env*
