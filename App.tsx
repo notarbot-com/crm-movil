@@ -12,11 +12,22 @@
  *   app → web   evento «crm-app» en window                    {tipo: 'estado', estado, numero, nombre, …, error?}
  * La web reconoce la app por «NotarBotCRM/1» en el agente de usuario.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, BackHandler, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactElement, type Ref } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  BackHandler,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import RNWebView, { type WebViewMessageEvent } from 'react-native-webview';
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 import { AudioDevice, Call, Voice } from '@twilio/voice-react-native-sdk';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
@@ -49,6 +60,39 @@ type Mensaje =
 
 const voice = new Voice();
 
+/**
+ * Los tipos de react-native-webview 14.0.1 se quedan en `never` con React 19.3 / TypeScript 6 (la intersección
+ * de las props de iOS, Android y Windows choca): se declaran aquí solo las que se usan.
+ */
+interface ControlesWebView {
+  injectJavaScript: (js: string) => void;
+  reload: () => void;
+  goBack: () => void;
+}
+interface PropsWebView {
+  ref?: Ref<ControlesWebView>;
+  source: { uri: string };
+  style?: StyleProp<ViewStyle>;
+  applicationNameForUserAgent?: string;
+  onMessage?: (e: WebViewMessageEvent) => void;
+  onShouldStartLoadWithRequest?: (r: ShouldStartLoadRequest) => boolean;
+  onOpenWindow?: (e: { nativeEvent: { targetUrl: string } }) => void;
+  onNavigationStateChange?: (n: { canGoBack: boolean }) => void;
+  onLoadEnd?: () => void;
+  onContentProcessDidTerminate?: () => void;
+  onRenderProcessGone?: () => void;
+  sharedCookiesEnabled?: boolean;
+  allowsBackForwardNavigationGestures?: boolean;
+  pullToRefreshEnabled?: boolean;
+  allowsInlineMediaPlayback?: boolean;
+  setSupportMultipleWindows?: boolean;
+  textZoom?: number;
+  startInLoadingState?: boolean;
+  renderLoading?: () => ReactElement;
+  renderError?: () => ReactElement;
+}
+const WebView = RNWebView as unknown as ComponentType<PropsWebView>;
+
 /** Del CRM (o de Supabase, por si el acceso redirige): se queda dentro. Lo demás, fuera (WhatsApp, correo, teléfono…). */
 function esDelCrm(url: string): boolean {
   if (url.startsWith('about:') || url.startsWith('blob:') || url.startsWith('data:')) return true;
@@ -73,7 +117,7 @@ export default function App() {
 }
 
 function Pantalla() {
-  const web = useRef<WebView>(null);
+  const web = useRef<ControlesWebView>(null);
   const llamada = useRef<Call | null>(null);
   const info = useRef<Info>(LIBRE);
   const atras = useRef(false);
@@ -277,7 +321,7 @@ function Pantalla() {
 
 const estilos = StyleSheet.create({
   fondo: { flex: 1, backgroundColor: '#000' },
-  centro: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000', gap: 16 },
+  centro: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000', gap: 16 },
   texto: { color: '#e5e5e5', fontSize: 16 },
   boton: { backgroundColor: '#d4a64a', borderRadius: 10, paddingHorizontal: 18, paddingVertical: 10 },
   textoBoton: { color: '#000', fontWeight: '600', fontSize: 15 },
