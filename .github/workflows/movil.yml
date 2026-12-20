@@ -146,6 +146,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build > simulador.log 2>&1 && r=0 || r=$?
           grep -E "error:|\*\* BUILD" simulador.log | tail -60 || true
           exit $r
+      - name: El tono de llamada va dentro (plugins/tono-de-llamada.js)
+        run: |
+          APP=$(ls -d build/sim/Build/Products/Release-iphonesimulator/*.app | head -1)
+          test -s "$APP/ringtone.wav" && echo "ringtone.wav dentro de la app" || { echo "::error::Falta ringtone.wav en la app"; exit 1; }
       - name: Abrir en un iPhone simulado
         run: bash scripts/probar-ios.sh "$(ls -d build/sim/Build/Products/Release-iphonesimulator/*.app | head -1)" capturas
       - uses: actions/upload-artifact@v4
