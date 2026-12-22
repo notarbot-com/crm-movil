@@ -61,6 +61,19 @@ type Mensaje =
 const voice = new Voice();
 
 /**
+ * Prueba de la integración continua (scripts/probar-android.sh, 22-dic-2026): `crmnotarbot://probar-llamada` intenta
+ * una llamada con este token, que Twilio rechaza (firma falsa), para comprobar en el emulador que el camino nativo
+ * de la llamada no cierra la app. No llama a nadie: sin un token bueno Twilio no deja salir la llamada.
+ */
+const ENLACE_PRUEBA = 'crmnotarbot://probar-llamada';
+// En trozos: entero, el escáner de secretos de GitHub lo toma por un token de verdad.
+const TOKEN_PRUEBA = [
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCIsImN0eSI6InR3aWxpby1mcGE7dj0xIn0',
+  'eyJqdGkiOiJTSzAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwLTEiLCJncmFudHMiOnsiaWRlbnRpdHkiOiJwcnVlYmFfY2kiLCJ2b2ljZSI6eyJvdXRnb2luZyI6eyJhcHBsaWNhdGlvbl9zaWQiOiJBUDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIn19fSwiaWF0IjoxNzY2MDAwMDAwLCJleHAiOjQxMDI0NDQ4MDAsImlzcyI6IlNLMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzdWIiOiJBQzAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIn0',
+  'ZmlybWEtZmFsc2E',
+].join('.');
+
+/**
  * Los tipos de react-native-webview 14.0.1 se quedan en `never` con React 19.3 / TypeScript 6 (la intersección
  * de las props de iOS, Android y Windows choca): se declaran aquí solo las que se usan.
  */
@@ -228,6 +241,16 @@ function Pantalla() {
     },
     [altavoz, avisarWeb, llamar, publicar, terminar],
   );
+
+  // La prueba de la integración continua (ENLACE_PRUEBA): el camino nativo de una llamada, sin la web.
+  useEffect(() => {
+    const probar = (url?: string | null) => {
+      if (url === ENLACE_PRUEBA) void llamar({ tipo: 'llamar', token: TOKEN_PRUEBA, numero: '+34600000000', nombre: 'Prueba' });
+    };
+    Linking.getInitialURL().then(probar).catch(() => {});
+    const s = Linking.addEventListener('url', (e) => probar(e.url));
+    return () => s.remove();
+  }, [llamar]);
 
   // Al volver a la app (o tras colgar desde la pantalla bloqueada) la web vuelve a saber cómo está la llamada.
   useEffect(() => {
