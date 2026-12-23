@@ -31,6 +31,7 @@ import RNWebView, { type WebViewMessageEvent } from 'react-native-webview';
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 import { AudioDevice, Call, Voice } from '@twilio/voice-react-native-sdk';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 
 const CRM = 'https://notarbotddbb.vercel.app';
 const HOST_CRM = new URL(CRM).host;
@@ -48,6 +49,16 @@ interface Info {
   mudo: boolean;
   altavoz: boolean;
 }
+/** Pantalla apagada con el móvil en la oreja durante la llamada (modules/proximidad, solo Android; en iPhone, null). */
+const Proximidad = requireOptionalNativeModule<{ activar(activo: boolean): boolean }>('Proximidad');
+function proximidad(activo: boolean) {
+  try {
+    Proximidad?.activar(activo);
+  } catch {
+    // Sin sensor de proximidad: la llamada sigue igual.
+  }
+}
+
 const LIBRE: Info = { estado: 'libre', numero: null, nombre: null, notarioId: null, inicio: null, mudo: false, altavoz: false };
 
 type Mensaje =
@@ -144,6 +155,8 @@ function Pantalla() {
   const publicar = useCallback(
     (cambios: Partial<Info>, extra?: { error?: string }) => {
       info.current = { ...info.current, ...cambios };
+      // Llamando o hablando sin altavoz: la oreja apaga la pantalla (Micha, 22-dic-2026: la oreja colgaba).
+      proximidad(info.current.estado !== 'libre' && !info.current.altavoz);
       avisarWeb(extra);
     },
     [avisarWeb],

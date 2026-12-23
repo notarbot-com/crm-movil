@@ -15,6 +15,8 @@ el envoltorio (icono, permisos, código nativo) pide versión nueva.
 - La web reconoce la app por `NotarBotCRM/1` al final del agente de usuario y `window.ReactNativeWebView`. Mensajes
   entre las dos: cabecera de `App.tsx` y `src/components/telefono/telefono-provider.tsx` del CRM.
 - Los enlaces que no son del CRM (WhatsApp, correo, teléfono, webs) se abren fuera, en su app.
+- Durante la llamada, el sensor de proximidad apaga la pantalla con el móvil en la oreja (`modules/proximidad`,
+  solo Android; 22-dic-2026: la oreja tocaba «Colgar»). Con el altavoz puesto, no.
 - Llamadas entrantes: todavía no suenan en la app (hace falta el certificado VoIP de Apple y Firebase en Android);
   suenan en el ordenador y, si nadie coge, buzón con aviso.
 

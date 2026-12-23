@@ -2,7 +2,7 @@
   "expo": {
     "name": "CRM NotarBot",
     "slug": "crm-movil",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./recursos/icono.png",
     "userInterfaceStyle": "dark",
