@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.proximidad'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.proximidad"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}

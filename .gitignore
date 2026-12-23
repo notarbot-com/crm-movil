@@ -1,7 +1,8 @@
 node_modules/
 .expo/
-ios/
-android/
+# Los proyectos nativos que genera «expo prebuild» (solo los de la raíz: los de modules/ son nuestros).
+/ios/
+/android/
 build/
 *.apk
 *.aab
