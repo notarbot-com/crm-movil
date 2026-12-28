@@ -8,7 +8,7 @@
  * deja el resumen en la ficha. Aquí solo se habla.
  *
  * Mensajes con la web (src/components/telefono/telefono-provider.tsx del CRM):
- *   web → app   window.ReactNativeWebView.postMessage(JSON)  {tipo: hola | llamar | colgar | mudo | digitos | altavoz}
+ *   web → app   window.ReactNativeWebView.postMessage(JSON)  {tipo: hola | llamar | colgar | mudo | digitos | altavoz | pantalla}
  *   app → web   evento «crm-app» en window                    {tipo: 'estado', estado, numero, nombre, …, error?}
  * La web reconoce la app por «NotarBotCRM/1» en el agente de usuario.
  */
@@ -31,6 +31,7 @@ import RNWebView, { type WebViewMessageEvent } from 'react-native-webview';
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 import { AudioDevice, Call, Voice } from '@twilio/voice-react-native-sdk';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
 const CRM = 'https://notarbotddbb.vercel.app';
@@ -59,6 +60,15 @@ function proximidad(activo: boolean) {
   }
 }
 
+/**
+ * La pantalla encendida mientras la ronda automática llama (lo pide la web; Ignacio, 28-dic-2026): si se apaga, el
+ * móvil duerme la web y no sale la siguiente llamada.
+ */
+const RONDA = 'ronda';
+function pantallaEncendida(valor: boolean) {
+  (valor ? activateKeepAwakeAsync(RONDA) : deactivateKeepAwake(RONDA)).catch(() => {});
+}
+
 const LIBRE: Info = { estado: 'libre', numero: null, nombre: null, notarioId: null, inicio: null, mudo: false, altavoz: false };
 
 type Mensaje =
@@ -67,7 +77,8 @@ type Mensaje =
   | { tipo: 'colgar' }
   | { tipo: 'mudo'; valor: boolean }
   | { tipo: 'digitos'; valor: string }
-  | { tipo: 'altavoz'; valor: boolean };
+  | { tipo: 'altavoz'; valor: boolean }
+  | { tipo: 'pantalla'; valor: boolean };
 
 const voice = new Voice();
 
@@ -102,6 +113,7 @@ interface PropsWebView {
   onShouldStartLoadWithRequest?: (r: ShouldStartLoadRequest) => boolean;
   onOpenWindow?: (e: { nativeEvent: { targetUrl: string } }) => void;
   onNavigationStateChange?: (n: { canGoBack: boolean }) => void;
+  onLoadStart?: () => void;
   onLoadEnd?: () => void;
   onContentProcessDidTerminate?: () => void;
   onRenderProcessGone?: () => void;
@@ -250,6 +262,9 @@ function Pantalla() {
         case 'altavoz':
           if (c) void altavoz(!!m.valor);
           break;
+        case 'pantalla':
+          pantallaEncendida(!!m.valor);
+          break;
       }
     },
     [altavoz, avisarWeb, llamar, publicar, terminar],
@@ -327,6 +342,8 @@ function Pantalla() {
         onNavigationStateChange={(n) => {
           atras.current = n.canGoBack;
         }}
+        // Página nueva o recargada: si sigue la ronda, la web lo vuelve a pedir.
+        onLoadStart={() => pantallaEncendida(false)}
         onLoadEnd={() => avisarWeb()}
         onContentProcessDidTerminate={() => web.current?.reload()}
         onRenderProcessGone={() => setClave((k) => k + 1)}
