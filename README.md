@@ -17,6 +17,8 @@ el envoltorio (icono, permisos, código nativo) pide versión nueva.
 - Los enlaces que no son del CRM (WhatsApp, correo, teléfono, webs) se abren fuera, en su app.
 - Durante la llamada, el sensor de proximidad apaga la pantalla con el móvil en la oreja (`modules/proximidad`,
   solo Android; 22-dic-2026: la oreja tocaba «Colgar»). Con el altavoz puesto, no.
+- Mientras la ronda automática llama, la pantalla no se apaga: la web manda `pantalla` (`expo-keep-awake`, desde la
+  1.0.2).
 - Llamadas entrantes: todavía no suenan en la app (hace falta el certificado VoIP de Apple y Firebase en Android);
   suenan en el ordenador y, si nadie coge, buzón con aviso.
 
