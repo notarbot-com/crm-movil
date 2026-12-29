@@ -35,7 +35,7 @@ import { StatusBar } from 'expo-status-bar';
 import RNWebView, { type WebViewMessageEvent } from 'react-native-webview';
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 import { AudioDevice, Call, Voice } from '@twilio/voice-react-native-sdk';
-import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
@@ -264,7 +264,9 @@ function Pantalla() {
       }
       const nombre = m.nombre?.trim() || null;
       publicar({ ...LIBRE, estado: 'llamando', numero: m.numero, nombre, notarioId: m.notarioId ?? null });
-      const permiso = await requestRecordingPermissionsAsync().catch(() => null);
+      // Pedirlo abre una pantalla del sistema aunque ya esté dado, y en segundo plano Android la bloquea y no contesta.
+      let permiso = await getRecordingPermissionsAsync().catch(() => null);
+      if (!permiso?.granted && !enSegundoPlano()) permiso = await requestRecordingPermissionsAsync().catch(() => null);
       if (!permiso?.granted) {
         terminar('Da permiso al micrófono (Ajustes › CRM NotarBot) para poder llamar.');
         return;
