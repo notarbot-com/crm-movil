@@ -234,7 +234,7 @@ function Pantalla() {
       const mia = enRonda.current;
       enRonda.current = null;
       // Con la web dormida, cómo acabó se lo cuenta la app cuando vuelva.
-      const fondo = !!ronda.current && enSegundoPlano() && estado !== 'libre';
+      const fondo = enSegundoPlano() && estado !== 'libre';
       if (fondo) {
         const fin = Date.now();
         hechas.current = [...hechas.current.slice(-300), { id: mia?.id ?? null, notarioId, numero, contestada: !!inicio, fin }];
