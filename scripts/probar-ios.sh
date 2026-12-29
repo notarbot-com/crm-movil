@@ -41,7 +41,7 @@ xcrun simctl launch "$DEV" com.notarbot.crm -probarRonda 1 || true
 sleep 15
 xcrun simctl io "$DEV" screenshot "$OUT/iphone-ronda.png" || true
 xcrun simctl launch "$DEV" com.apple.mobilesafari || true
-sleep 25
+sleep 40
 kill $REGISTRO 2>/dev/null || true
 xcrun simctl spawn "$DEV" launchctl list | grep "UIKitApplication:com.notarbot.crm" || echo "::warning::La app ya no está viva tras la ronda en segundo plano."
 cp ~/Library/Logs/DiagnosticReports/"$NOMBRE"* "$OUT/" 2>/dev/null || true

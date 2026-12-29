@@ -6,6 +6,7 @@ import UIKit
 /// el sistema (unos 30 s), de sobra para los 3 s de espera. No suena nada, así que la música de otra app sigue.
 public class RondaModule: Module {
   private var tarea: UIBackgroundTaskIdentifier = .invalid
+  private let cola = DispatchQueue(label: "ronda.espera", qos: .userInteractive)
 
   public func definition() -> ModuleDefinition {
     Name("Ronda")
@@ -26,13 +27,21 @@ public class RondaModule: Module {
       }
     }
 
-    // Los temporizadores de JavaScript no son de fiar en segundo plano: este es del sistema.
+    // Los temporizadores de JavaScript no son de fiar en segundo plano. Este es del sistema y estricto: con uno normal,
+    // el sistema agrupa los avisos de las apps que no se ven y los 3 s no llegaban nunca.
     AsyncFunction("esperar") { (ms: Double, promise: Promise) in
-      NSLog("[ronda] esperar %.0f", ms)
-      DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000) {
-        NSLog("[ronda] esperar: hecho")
+      let inicio = Date()
+      let actividad = ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "ronda")
+      let reloj = DispatchSource.makeTimerSource(flags: .strict, queue: self.cola)
+      reloj.schedule(deadline: .now() + ms / 1000, leeway: .nanoseconds(0))
+      reloj.setEventHandler {
+        NSLog("[ronda] esperar %.0f: hecho en %.1f s", ms, Date().timeIntervalSince(inicio))
+        reloj.cancel()
+        ProcessInfo.processInfo.endActivity(actividad)
         promise.resolve(nil)
       }
+      reloj.resume()
     }
   }
 
