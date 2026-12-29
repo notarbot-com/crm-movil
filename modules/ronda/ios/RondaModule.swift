@@ -28,7 +28,9 @@ public class RondaModule: Module {
 
     // Los temporizadores de JavaScript no son de fiar en segundo plano: este es del sistema.
     AsyncFunction("esperar") { (ms: Double, promise: Promise) in
+      NSLog("[ronda] esperar %.0f", ms)
       DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000) {
+        NSLog("[ronda] esperar: hecho")
         promise.resolve(nil)
       }
     }

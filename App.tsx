@@ -233,6 +233,7 @@ function Pantalla() {
       llamada.current = null;
       const { notarioId, numero, inicio, estado } = info.current;
       const mia = enRonda.current;
+      if (mia) console.log(`[ronda] acaba: ${error ?? 'bien'}`);
       enRonda.current = null;
       // Con la web dormida, cómo acabó se lo cuenta la app cuando vuelva.
       const fondo = enSegundoPlano() && estado !== 'libre';
@@ -273,6 +274,7 @@ function Pantalla() {
         return;
       }
       try {
+        if (enSegundoPlano()) console.log('[ronda] conectando');
         const c = await voice.connect(m.token, {
           // Los mismos parámetros que manda el navegador; «via» solo dice que la llamada salió de la app.
           params: { To: m.numero, notarioId: m.notarioId ?? '', via: 'app' },
@@ -302,7 +304,17 @@ function Pantalla() {
         return;
       }
       Ronda.aguantar(true);
-      await Ronda.esperar(espera ?? r.espera).catch(() => {});
+      const ms = espera ?? r.espera;
+      console.log(`[ronda] espera ${ms}`);
+      // El del sistema, que en segundo plano no se para; el de JavaScript, de respaldo.
+      const gana = await Promise.race([
+        Ronda.esperar(ms).then(
+          () => 'sistema',
+          (e) => `error: ${mensajeDeError(e)}`,
+        ),
+        new Promise<string>((ok) => setTimeout(() => ok('js'), ms + 250)),
+      ]);
+      console.log(`[ronda] espera hecha (${gana}); ${AppState.currentState}, ${info.current.estado}`);
       // Has vuelto a la app, la has parado o ya hay otra llamada.
       if (turno.current !== mio || !ronda.current) return;
       if (!enSegundoPlano() || llamada.current || info.current.estado !== 'libre') {
