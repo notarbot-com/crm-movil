@@ -423,7 +423,7 @@ function Pantalla() {
     };
     Linking.getInitialURL().then(probar).catch(() => {});
     // En el simulador de iPhone, un enlace pide confirmación: allí se arranca con «-probarRonda 1» (scripts/probar-ios.sh).
-    if (Platform.OS === 'ios' && Settings.get('probarRonda')) probar(ENLACE_PRUEBA_RONDA);
+    if (Platform.OS === 'ios' && Settings.get('probarRonda')) setTimeout(() => probar(ENLACE_PRUEBA_RONDA), 8000); // con la web ya cargada
     const s = Linking.addEventListener('url', (e) => probar(e.url));
     return () => s.remove();
   }, [llamar, ponerRonda]);
