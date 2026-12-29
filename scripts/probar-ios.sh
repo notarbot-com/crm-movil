@@ -28,3 +28,14 @@ else
   xcrun simctl spawn "$DEV" log show --last 3m --predicate "process == \"$NOMBRE\"" --style compact | tail -150 || true
   exit 1
 fi
+
+# La ronda en segundo plano, a título informativo: el simulador no hace llamadas de verdad y puede pedir confirmación
+# para abrir el enlace. Aquí solo se mira si, al pasar a otra app, se lanzan las dos de prueba.
+xcrun simctl openurl "$DEV" "crmnotarbot://probar-ronda" || true
+sleep 6
+xcrun simctl io "$DEV" screenshot "$OUT/iphone-ronda.png" || true
+xcrun simctl launch "$DEV" com.apple.mobilesafari || true
+sleep 25
+xcrun simctl spawn "$DEV" log show --last 1m --style compact --predicate "process == \"$NOMBRE\"" > "$OUT/iphone-ronda.log" 2>&1 || true
+echo "Ronda en segundo plano en el simulador: $(grep -c '\[ronda\] siguiente' "$OUT/iphone-ronda.log" || true) de 2 lanzadas."
+grep -iE "\[ronda\]|StartCallAction|CallKit" "$OUT/iphone-ronda.log" | head -20 || true

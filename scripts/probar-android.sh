@@ -51,4 +51,28 @@ llamar() {
 }
 llamar todos-los-permisos RECORD_AUDIO POST_NOTIFICATIONS BLUETOOTH_CONNECT
 llamar solo-microfono RECORD_AUDIO
+
+# La ronda en segundo plano (29-dic-2026): se dejan dos en la cola, se sale de la app y tienen que intentarse las dos.
+adb shell am force-stop $PKG
+for p in RECORD_AUDIO POST_NOTIFICATIONS BLUETOOTH_CONNECT; do adb shell pm grant $PKG "android.permission.$p" || true; done
+adb shell am start -n $PKG/.MainActivity
+sleep 20
+adb logcat -c || true
+adb shell am start -a android.intent.action.VIEW -d "crmnotarbot://probar-ronda" $PKG
+sleep 4
+adb shell dumpsys activity services $PKG > "$OUT/ronda-servicios.txt" || true
+adb shell input keyevent KEYCODE_HOME
+sleep 30
+adb exec-out screencap -p > "$OUT/ronda.png"
+adb logcat -d > "$OUT/logcat-ronda.txt" || true
+n=$(grep -c "\[ronda\] siguiente en segundo plano" "$OUT/logcat-ronda.txt" || true)
+grep -E "Ronda|\[ronda\]|AndroidRuntime|FATAL|SecurityException|NotAllowed" "$OUT/logcat-ronda.txt" | head -40
+grep -E "RondaService|isForeground" "$OUT/ronda-servicios.txt" | head -5
+if [ "$n" -eq 2 ] && adb shell pidof $PKG >/dev/null; then
+  echo "Ronda en segundo plano: ha lanzado las dos llamadas fuera de la app."
+else
+  echo "::error::Ronda en segundo plano: ha lanzado $n de 2 llamadas (o la app se ha cerrado)."
+  fallos=$((fallos + 1))
+fi
+grep -q "RondaService" "$OUT/ronda-servicios.txt" || { echo "::error::El servicio de la ronda no estaba en marcha."; fallos=$((fallos + 1)); }
 [ "$fallos" -eq 0 ] || exit 1
