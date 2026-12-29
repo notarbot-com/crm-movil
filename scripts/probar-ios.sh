@@ -29,10 +29,11 @@ else
   exit 1
 fi
 
-# La ronda en segundo plano, a título informativo: el simulador no hace llamadas de verdad y puede pedir confirmación
-# para abrir el enlace. Aquí solo se mira si, al pasar a otra app, se lanzan las dos de prueba.
-xcrun simctl openurl "$DEV" "crmnotarbot://probar-ronda" || true
-sleep 6
+# La ronda en segundo plano, a título informativo: el simulador no hace llamadas de verdad.
+# Aquí solo se mira si, al pasar a otra app, se lanzan las dos de prueba.
+xcrun simctl terminate "$DEV" com.notarbot.crm || true
+xcrun simctl launch "$DEV" com.notarbot.crm -probarRonda 1 || true
+sleep 15
 xcrun simctl io "$DEV" screenshot "$OUT/iphone-ronda.png" || true
 xcrun simctl launch "$DEV" com.apple.mobilesafari || true
 sleep 25
