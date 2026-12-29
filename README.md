@@ -12,13 +12,17 @@ el envoltorio (icono, permisos, código nativo) pide versión nueva.
   NoveLista y Postfirma).
 - Privada: iPhone por **TestFlight, grupo interno** (sin revisión de Apple; solo usuarios de App Store Connect de
   Lexnova). Android por el APK de la Release «android».
-- La web reconoce la app por `NotarBotCRM/1` al final del agente de usuario y `window.ReactNativeWebView`. Mensajes
+- La web reconoce la app por `NotarBotCRM/2` al final del agente de usuario y `window.ReactNativeWebView`. Mensajes
   entre las dos: cabecera de `App.tsx` y `src/components/telefono/telefono-provider.tsx` del CRM.
 - Los enlaces que no son del CRM (WhatsApp, correo, teléfono, webs) se abren fuera, en su app.
 - Durante la llamada, el sensor de proximidad apaga la pantalla con el móvil en la oreja (`modules/proximidad`,
   solo Android; 22-dic-2026: la oreja tocaba «Colgar»). Con el altavoz puesto, no.
 - Mientras la ronda automática llama, la pantalla no se apaga: la web manda `pantalla` (`expo-keep-awake`, desde la
   1.0.2).
+- La ronda automática sigue en segundo plano (`modules/ronda`, desde la 1.1.0): la web deja la cola con `ronda` y, con la
+  app en el fondo, la siguiente llamada la lanza la app. En Android, un servicio con aviso fijo encendido durante la
+  ronda; en iPhone, el margen que da iOS entre llamadas. No usa el audio: Spotify suena entre llamadas y se para solo
+  durante cada una. En segundo plano no hay voz de presentación.
 - Llamadas entrantes: todavía no suenan en la app (hace falta el certificado VoIP de Apple y Firebase en Android);
   suenan en el ordenador y, si nadie coge, buzón con aviso.
 
