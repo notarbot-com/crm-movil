@@ -229,7 +229,7 @@ function Pantalla() {
   );
 
   const terminar = useCallback(
-    (error?: string) => {
+    (error?: string, sinSalir = false) => {
       llamada.current = null;
       const { notarioId, numero, inicio, estado } = info.current;
       const mia = enRonda.current;
@@ -237,11 +237,16 @@ function Pantalla() {
       enRonda.current = null;
       // Con la web dormida, cómo acabó se lo cuenta la app cuando vuelva.
       const fondo = enSegundoPlano() && estado !== 'libre';
-      if (fondo) {
+      if (fondo && sinSalir) {
+        // No ha llegado a llamar a nadie (sin red, o el sistema no ha dejado): no se apunta y sigue la primera.
+        if (mia) lanzadas.current.delete(mia.id);
+        fallos.current++;
+      } else if (fondo) {
         const fin = Date.now();
         hechas.current = [...hechas.current.slice(-300), { id: mia?.id ?? null, notarioId, numero, contestada: !!inicio, fin }];
         if (mia) fallos.current = !inicio && fin - mia.at < 4000 ? fallos.current + 1 : 0;
       }
+      if (error) console.log(`[llamada] ${AppState.currentState}: ${error}`);
       publicar(LIBRE, error ? { error } : undefined);
       if (fondo) void seguirRef.current();
     },
@@ -265,12 +270,13 @@ function Pantalla() {
         return;
       }
       const nombre = m.nombre?.trim() || null;
+      let haSonado = false;
       publicar({ ...LIBRE, estado: 'llamando', numero: m.numero, nombre, notarioId: m.notarioId ?? null });
       // Pedirlo abre una pantalla del sistema aunque ya esté dado, y en segundo plano Android la bloquea y no contesta.
       let permiso = await getRecordingPermissionsAsync().catch(() => null);
       if (!permiso?.granted && !enSegundoPlano()) permiso = await requestRecordingPermissionsAsync().catch(() => null);
       if (!permiso?.granted) {
-        terminar('Da permiso al micrófono (Ajustes › CRM NotarBot) para poder llamar.');
+        terminar('Da permiso al micrófono (Ajustes › CRM NotarBot) para poder llamar.', true);
         return;
       }
       try {
@@ -282,12 +288,15 @@ function Pantalla() {
           notificationDisplayName: nombre ?? m.numero,
         });
         llamada.current = c;
-        c.on(Call.Event.Ringing, () => Ronda?.aguantar(false));
+        c.on(Call.Event.Ringing, () => {
+          haSonado = true;
+          Ronda?.aguantar(false);
+        });
         c.on(Call.Event.Connected, () => publicar({ estado: 'en_curso', inicio: Date.now() }));
-        c.on(Call.Event.ConnectFailure, (e) => terminar(`No se ha podido llamar: ${e.message}`));
+        c.on(Call.Event.ConnectFailure, (e) => terminar(`No se ha podido llamar: ${e.message}`, !haSonado));
         c.on(Call.Event.Disconnected, (e) => terminar(e ? `La llamada se ha cortado: ${e.message}` : undefined));
       } catch (e) {
-        terminar(`No se ha podido llamar: ${mensajeDeError(e)}`);
+        terminar(`No se ha podido llamar: ${mensajeDeError(e)}`, true);
       }
     },
     [avisarWeb, publicar, terminar],
@@ -299,12 +308,22 @@ function Pantalla() {
       const r = ronda.current;
       if (!r || !Ronda || !enSegundoPlano()) return;
       const mio = ++turno.current;
+      let ms = espera ?? r.espera;
       if (fallos.current >= 2) {
-        pararRonda('las llamadas no salen');
-        return;
+        // Dos seguidas que no salen. En Android se prueba cada minuto, por si era la red; en iPhone no hay margen para
+        // esperar tanto: sigue la web en cuanto vuelvas a la app.
+        if (fallos.current >= 12) {
+          pararRonda('las llamadas no salen');
+          return;
+        }
+        if (Platform.OS !== 'android') {
+          console.log('[ronda] a la espera de volver a la app');
+          Ronda.aguantar(false);
+          return;
+        }
+        ms = Math.max(ms, 60_000);
       }
       Ronda.aguantar(true);
-      const ms = espera ?? r.espera;
       console.log(`[ronda] espera ${ms}`);
       // El del sistema, que en segundo plano no se para; el de JavaScript, de respaldo.
       const gana = await Promise.race([
@@ -436,6 +455,7 @@ function Pantalla() {
     Linking.getInitialURL().then(probar).catch(() => {});
     // En el simulador de iPhone, un enlace pide confirmación: allí se arranca con «-probarRonda 1» (scripts/probar-ios.sh).
     if (Platform.OS === 'ios' && Settings.get('probarRonda')) setTimeout(() => probar(ENLACE_PRUEBA_RONDA), 8000); // con la web ya cargada
+    if (Platform.OS === 'ios' && Settings.get('probarLlamada')) setTimeout(() => probar(ENLACE_PRUEBA), 8000);
     const s = Linking.addEventListener('url', (e) => probar(e.url));
     return () => s.remove();
   }, [llamar, ponerRonda]);
@@ -446,6 +466,7 @@ function Pantalla() {
       if (a === 'active') {
         // Vuelve a llevarla la web.
         turno.current++;
+        fallos.current = 0;
         Ronda?.aguantar(false);
         avisarWeb();
       } else if (a === 'background' && ronda.current && !llamada.current && info.current.estado === 'libre') {

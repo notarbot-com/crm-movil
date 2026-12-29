@@ -37,6 +37,10 @@ xcrun simctl spawn "$DEV" log stream --level info --style compact \
   --predicate "process == \"$NOMBRE\" AND NOT subsystem BEGINSWITH \"com.apple.WebKit\"" > "$OUT/iphone-ronda.log" 2>&1 &
 REGISTRO=$!
 sleep 3
+# Para comparar: la misma llamada con la app delante. Si también la rechaza CallKit, es cosa del simulador.
+xcrun simctl launch "$DEV" com.notarbot.crm -probarLlamada 1 || true
+sleep 18
+xcrun simctl terminate "$DEV" com.notarbot.crm || true
 xcrun simctl launch "$DEV" com.notarbot.crm -probarRonda 1 || true
 sleep 15
 xcrun simctl io "$DEV" screenshot "$OUT/iphone-ronda.png" || true
@@ -46,4 +50,4 @@ kill $REGISTRO 2>/dev/null || true
 xcrun simctl spawn "$DEV" launchctl list | grep "UIKitApplication:com.notarbot.crm" || echo "::warning::La app ya no está viva tras la ronda en segundo plano."
 cp ~/Library/Logs/DiagnosticReports/"$NOMBRE"* "$OUT/" 2>/dev/null || true
 echo "Ronda en segundo plano en el simulador: $(grep -c '\[ronda\] siguiente' "$OUT/iphone-ronda.log" || true) de 2 lanzadas."
-grep -iE "\[ronda\]|taskName = ronda|StartCallAction|requesttransaction|exception" "$OUT/iphone-ronda.log" | cut -c1-260 | head -40 || true
+grep -iE "\[ronda\]|\[llamada\]|taskName = ronda|StartCallAction|requesttransaction|exception" "$OUT/iphone-ronda.log" | cut -c1-260 | head -40 || true
